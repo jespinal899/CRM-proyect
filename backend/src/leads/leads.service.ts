@@ -85,8 +85,8 @@ export class LeadsService {
                 relations: { properties: true }
             });
             if (project) {
-                project.unidadesTotal = project.properties.length;
-                project.unidadesDisponibles = project.properties.filter(p => p.estado === 'Disponible').length;
+                const soldOrReservedCount = project.properties.filter(p => p.estado === 'Vendido' || p.estado === 'Reservado').length;
+                project.unidadesDisponibles = Math.max(0, project.unidadesTotal - soldOrReservedCount);
                 await this.projectRepository.save(project);
             }
         }

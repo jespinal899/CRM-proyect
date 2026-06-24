@@ -1,5 +1,6 @@
 import {
   BadRequestException,
+  HttpException,
   Injectable,
   InternalServerErrorException,
   Logger,
@@ -72,8 +73,8 @@ export class ProductsService {
       relations: { properties: true }
     });
     if (project) {
-      project.unidadesTotal = project.properties.length;
-      project.unidadesDisponibles = project.properties.filter(p => p.estado === 'Disponible').length;
+      const soldOrReservedCount = project.properties.filter(p => p.estado === 'Vendido' || p.estado === 'Reservado').length;
+      project.unidadesDisponibles = Math.max(0, project.unidadesTotal - soldOrReservedCount);
       await this.projectRepository.save(project);
     }
   }
@@ -89,7 +90,13 @@ export class ProductsService {
         try {
           const meta = JSON.parse(productDetails.description);
           if (meta.proyecto) {
-            project = await this.projectRepository.findOneBy({ nombre: meta.proyecto });
+            project = await this.projectRepository.findOne({
+              where: { nombre: meta.proyecto },
+              relations: { properties: true }
+            });
+            if (project && project.properties.length >= project.unidadesTotal) {
+              throw new BadRequestException(`El proyecto "${project.nombre}" ya ha alcanzado su límite de ${project.unidadesTotal} unidades/lotes.`);
+            }
           }
           extraFields = {
             m2: meta.m2 || 0,
@@ -103,6 +110,9 @@ export class ProductsService {
             description: meta.descripcion || ''
           };
         } catch (e) {
+          if (e instanceof BadRequestException) {
+            throw e;
+          }
           extraFields = { description: productDetails.description };
         }
       } else {
@@ -237,7 +247,13 @@ export class ProductsService {
       try {
         const meta = JSON.parse(toUpdate.description);
         if (meta.proyecto) {
-          project = await this.projectRepository.findOneBy({ nombre: meta.proyecto });
+          project = await this.projectRepository.findOne({
+            where: { nombre: meta.proyecto },
+            relations: { properties: true }
+          });
+          if (project && project.id !== oldProjectId && project.properties.length >= project.unidadesTotal) {
+            throw new BadRequestException(`El proyecto "${project.nombre}" ya ha alcanzado su límite de ${project.unidadesTotal} unidades/lotes.`);
+          }
         }
         extraFields = {
           m2: meta.m2 || 0,
@@ -251,6 +267,9 @@ export class ProductsService {
           description: meta.descripcion || ''
         };
       } catch (e) {
+        if (e instanceof BadRequestException) {
+          throw e;
+        }
         extraFields = { description: toUpdate.description };
       }
     } else {
@@ -315,6 +334,7 @@ export class ProductsService {
   }
 
   private handleDBExceptions(error: any) {
+    if (error instanceof HttpException) throw error;
     if (error.code === '23505') throw new BadRequestException(error.detail);
 
     this.logger.error(error);

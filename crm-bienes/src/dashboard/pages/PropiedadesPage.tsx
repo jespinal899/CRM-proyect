@@ -132,13 +132,19 @@ const mapProductToPropiedad = (product: any): Propiedad => {
 interface NuevoPropiedadModalProps {
     onClose: () => void
     onSave: () => void
-    proyectos: string[]
+    proyectos: any[]
+    propiedades: Propiedad[]
 }
 
-const NuevoPropiedadModal = ({ onClose, onSave, proyectos }: NuevoPropiedadModalProps) => {
+const NuevoPropiedadModal = ({ onClose, onSave, proyectos, propiedades }: NuevoPropiedadModalProps) => {
+    const proyectosDisponibles = proyectos.filter(p => {
+        const registeredCount = propiedades.filter(prop => prop.proyecto === p.nombre).length;
+        return registeredCount < p.unidadesTotal;
+    });
+
     const [form, setForm] = useState({
         titulo: '',
-        proyecto: proyectos[0] || 'Torre Esmeralda',
+        proyecto: proyectosDisponibles[0]?.nombre || '',
         tipo: tiposDisponibles[0],
         estado: estadosDisponibles[0],
         precio: '',
@@ -152,10 +158,10 @@ const NuevoPropiedadModal = ({ onClose, onSave, proyectos }: NuevoPropiedadModal
     })
 
     useEffect(() => {
-        if (proyectos.length > 0) {
-            setForm(f => ({ ...f, proyecto: proyectos[0] }))
+        if (proyectosDisponibles.length > 0 && !form.proyecto) {
+            setForm(f => ({ ...f, proyecto: proyectosDisponibles[0].nombre }))
         }
-    }, [proyectos])
+    }, [proyectosDisponibles])
 
     const [error, setError] = useState('')
     const [loading, setLoading] = useState(false)
@@ -291,7 +297,15 @@ const NuevoPropiedadModal = ({ onClose, onSave, proyectos }: NuevoPropiedadModal
                                                 onChange={e => update('proyecto', e.target.value)}
                                                 className="w-full appearance-none px-3 py-2.5 pr-8 text-sm bg-gray-50 border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-950/20 cursor-pointer"
                                             >
-                                                {proyectos.map(p => <option key={p}>{p}</option>)}
+                                                {proyectosDisponibles.length === 0 ? (
+                                                    <option value="">No hay proyectos con capacidad disponible</option>
+                                                ) : (
+                                                    proyectosDisponibles.map(p => (
+                                                        <option key={p.id} value={p.nombre}>
+                                                            {p.nombre} ({propiedades.filter(prop => prop.proyecto === p.nombre).length}/{p.unidadesTotal} lotes)
+                                                        </option>
+                                                    ))
+                                                )}
                                             </select>
                                             <Clock size={13} className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 pointer-events-none" />
                                         </div>
@@ -608,7 +622,7 @@ export const PropiedadesPage = () => {
     const canCreatePropiedad = can('propiedades.create')
 
     const [propiedades, setPropiedades] = useState<Propiedad[]>([])
-    const [proyectos, setProyectos] = useState<string[]>([])
+    const [proyectos, setProyectos] = useState<any[]>([])
     const [loading, setLoading] = useState(true)
     const [error, setError] = useState('')
     const [seeding, setSeeding] = useState(false)
@@ -638,7 +652,7 @@ export const PropiedadesPage = () => {
     const fetchProyectos = async () => {
         try {
             const { data } = await crmApi.get<any[]>('/projects')
-            setProyectos(data.map(p => p.nombre))
+            setProyectos(data)
         } catch (err) {
             console.error('Error fetching projects:', err)
         }
@@ -921,7 +935,8 @@ export const PropiedadesPage = () => {
                 <NuevoPropiedadModal
                     onClose={() => setShowNuevoModal(false)}
                     onSave={fetchPropiedades}
-                    proyectos={proyectos.length > 0 ? proyectos : proyectosDisponibles}
+                    proyectos={proyectos}
+                    propiedades={propiedades}
                 />
             )}
 

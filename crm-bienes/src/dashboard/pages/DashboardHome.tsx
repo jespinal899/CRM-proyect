@@ -1,3 +1,4 @@
+import { useState, useEffect } from 'react'
 import {
     Building2,
     Users,
@@ -7,7 +8,9 @@ import {
     ArrowDownRight,
     Trophy,
     Activity,
+    Minus,
 } from 'lucide-react'
+import crmApi from '@/api/crmApi'
 
 interface KpiCard {
     title: string
@@ -20,64 +23,6 @@ interface KpiCard {
     description: string
 }
 
-const kpis: KpiCard[] = [
-    {
-        title: 'Propiedades Activas',
-        value: '48',
-        change: '+3 este mes',
-        changeType: 'up',
-        icon: Building2,
-        color: 'text-blue-600',
-        bgColor: 'bg-blue-50',
-        description: 'Inmuebles disponibles en portafolio',
-    },
-    {
-        title: 'Leads este Mes',
-        value: '127',
-        change: '+18% vs mes anterior',
-        changeType: 'up',
-        icon: Users,
-        color: 'text-emerald-600',
-        bgColor: 'bg-emerald-50',
-        description: 'Prospectos nuevos recibidos',
-    },
-    {
-        title: 'Tasa de Conversión',
-        value: '12.4%',
-        change: '-1.2% vs mes anterior',
-        changeType: 'down',
-        icon: TrendingUp,
-        color: 'text-amber-600',
-        bgColor: 'bg-amber-50',
-        description: 'Leads que cierran una venta',
-    },
-    {
-        title: 'Proyectos Activos',
-        value: '6',
-        change: 'Sin cambios',
-        changeType: 'neutral',
-        icon: FolderOpen,
-        color: 'text-purple-600',
-        bgColor: 'bg-purple-50',
-        description: 'Desarrollos con materiales activos',
-    },
-]
-
-const topVendedores = [
-    { nombre: 'Carlos Méndez', leads: 34, cierres: 7, avatar: 'CM' },
-    { nombre: 'Ana Rodríguez', leads: 29, cierres: 5, avatar: 'AR' },
-    { nombre: 'Luis Torres', leads: 22, cierres: 4, avatar: 'LT' },
-    { nombre: 'María López', leads: 18, cierres: 3, avatar: 'ML' },
-]
-
-const actividadReciente = [
-    { accion: 'Nuevo lead asignado', detalle: 'Carlos Méndez — Proyecto Mirador', tiempo: 'Hace 5 min', tipo: 'lead' },
-    { accion: 'Venta cerrada', detalle: 'Ana Rodríguez — Depto. 4B, Torre Esmeralda', tiempo: 'Hace 1h', tipo: 'venta' },
-    { accion: 'Arte subido', detalle: 'Banner Instagram — Proyecto Arboleda', tiempo: 'Hace 2h', tipo: 'marketing' },
-    { accion: 'Propiedad actualizada', detalle: 'Casa 12, Fraccionamiento Montero', tiempo: 'Hace 3h', tipo: 'propiedad' },
-    { accion: 'Nuevo lead asignado', detalle: 'Luis Torres — Proyecto Cumbres', tiempo: 'Hace 4h', tipo: 'lead' },
-]
-
 const tipoColor: Record<string, string> = {
     lead: 'bg-blue-500',
     venta: 'bg-emerald-500',
@@ -86,6 +31,190 @@ const tipoColor: Record<string, string> = {
 }
 
 export const DashboardHome = () => {
+    const [leads, setLeads] = useState<any[]>([])
+    const [properties, setProperties] = useState<any[]>([])
+    const [projects, setProjects] = useState<any[]>([])
+    const [loading, setLoading] = useState(true)
+    const [error, setError] = useState('')
+
+    useEffect(() => {
+        const loadDashboardData = async () => {
+            setLoading(true)
+            setError('')
+            try {
+                const [leadsRes, productsRes, projectsRes] = await Promise.all([
+                    crmApi.get('/leads'),
+                    crmApi.get('/products?limit=100'),
+                    crmApi.get('/projects')
+                ])
+
+                setLeads(leadsRes.data || [])
+                setProperties(productsRes.data.products || (Array.isArray(productsRes.data) ? productsRes.data : []))
+                setProjects(projectsRes.data || [])
+            } catch (err: any) {
+                console.error('Error loading dashboard data:', err)
+                setError('No se pudo conectar al servidor de base de datos. Asegúrate de que el backend esté ejecutándose.')
+            } finally {
+                setLoading(false)
+            }
+        }
+        loadDashboardData()
+    }, [])
+
+    if (loading) {
+        return (
+            <div className="flex flex-col items-center justify-center py-32 text-gray-400">
+                <div className="w-10 h-10 border-4 border-[#0d1b3e] border-t-transparent rounded-full animate-spin mb-3"></div>
+                <p className="text-sm font-semibold text-gray-700">Cargando panel de control...</p>
+            </div>
+        )
+    }
+
+    if (error) {
+        return (
+            <div className="bg-red-50 border border-red-200 p-6 rounded-2xl text-red-700 text-center max-w-lg mx-auto mt-20">
+                <p className="font-semibold text-sm">{error}</p>
+                <button 
+                    onClick={() => window.location.reload()}
+                    className="mt-4 px-4 py-2 bg-[#0d1b3e] hover:bg-blue-950 text-white rounded-xl text-xs font-semibold shadow-sm transition-colors cursor-pointer"
+                >
+                    Reintentar Conexión
+                </button>
+            </div>
+        )
+    }
+
+    // 1. Parsing Properties
+    const parsedProperties = properties.map(prod => {
+        let estado = 'Disponible'
+        let proyecto = 'General'
+        try {
+            if (prod.description && prod.description.startsWith('{')) {
+                const parsed = JSON.parse(prod.description)
+                estado = parsed.estado || 'Disponible'
+                proyecto = parsed.proyecto || 'General'
+            }
+        } catch (e) {
+            estado = prod.estado || 'Disponible'
+            proyecto = prod.tags?.[0] || 'General'
+        }
+        return {
+            ...prod,
+            estado,
+            proyecto
+        }
+    })
+
+    // 2. Calculations
+    const activePropertiesCount = parsedProperties.filter(p => p.estado !== 'Vendido').length
+    const totalLeadsCount = leads.length
+    const closedLeadsCount = leads.filter(l => l.estado === 'Cerrado').length
+    const conversionRate = totalLeadsCount > 0 ? (closedLeadsCount / totalLeadsCount) * 100 : 0
+    const projectsCount = projects.length
+
+    // Dynamic KPIs list
+    const kpis: KpiCard[] = [
+        {
+            title: 'Propiedades Activas',
+            value: `${activePropertiesCount}`,
+            change: 'Disponibles o reservadas',
+            changeType: 'neutral',
+            icon: Building2,
+            color: 'text-blue-600',
+            bgColor: 'bg-blue-50',
+            description: 'Inmuebles disponibles en portafolio',
+        },
+        {
+            title: 'Leads Totales',
+            value: `${totalLeadsCount}`,
+            change: 'Sincronizado en tiempo real',
+            changeType: 'neutral',
+            icon: Users,
+            color: 'text-emerald-600',
+            bgColor: 'bg-emerald-50',
+            description: 'Prospectos nuevos recibidos',
+        },
+        {
+            title: 'Tasa de Conversión',
+            value: `${conversionRate.toFixed(1)}%`,
+            change: 'Leads ganados / leads totales',
+            changeType: 'neutral',
+            icon: TrendingUp,
+            color: 'text-amber-600',
+            bgColor: 'bg-amber-50',
+            description: 'Leads que cerraron una venta',
+        },
+        {
+            title: 'Proyectos Activos',
+            value: `${projectsCount}`,
+            change: 'Desarrollos cargados',
+            changeType: 'neutral',
+            icon: FolderOpen,
+            color: 'text-purple-600',
+            bgColor: 'bg-purple-50',
+            description: 'Desarrollos con materiales activos',
+        },
+    ]
+
+    // 3. Top Sellers calculation
+    const uniqueVendors = Array.from(new Set(leads.map(l => l.vendedor).filter(Boolean)))
+    const topVendedores = uniqueVendors.map(vendorName => {
+        const vLeads = leads.filter(l => l.vendedor === vendorName)
+        const vVentas = vLeads.filter(l => l.estado === 'Cerrado').length
+        const avatar = vendorName.split(' ').map((n: string) => n[0]).slice(0, 2).join('').toUpperCase()
+        
+        return {
+            nombre: vendorName,
+            leads: vLeads.length,
+            cierres: vVentas,
+            avatar
+        }
+    }).sort((a, b) => b.cierres - a.cierres || b.leads - a.leads).slice(0, 4)
+
+    const maxCierres = Math.max(...topVendedores.map(v => v.cierres), 1)
+
+    // 4. Recent Activity calculation
+    const activities: any[] = []
+    
+    // Add lead registrations
+    leads.forEach(lead => {
+        const ts = new Date(lead.fecha).getTime()
+        activities.push({
+            timestamp: isNaN(ts) ? 0 : ts,
+            accion: 'Nuevo lead registrado',
+            detalle: `${lead.nombre} — Interesado en ${lead.proyecto}`,
+            tiempo: new Date(lead.fecha).toLocaleDateString('es-HN', { day: '2-digit', month: 'short' }),
+            tipo: 'lead'
+        })
+    })
+
+    // Add interactions
+    leads.forEach(lead => {
+        if (lead.interacciones && Array.isArray(lead.interacciones)) {
+            lead.interacciones.forEach((inter: any) => {
+                const dateTimeStr = `${inter.fecha}T${inter.hora || '00:00'}`
+                const ts = new Date(dateTimeStr).getTime()
+                
+                let type = 'propiedad'
+                if (inter.tipo === 'llamada' || inter.tipo === 'whatsapp') type = 'lead'
+                else if (inter.tipo === 'cierre' || inter.resultado === 'positivo') type = 'venta'
+                else if (inter.tipo === 'email') type = 'marketing'
+
+                activities.push({
+                    timestamp: isNaN(ts) ? 0 : ts,
+                    accion: inter.titulo || 'Interacción registrada',
+                    detalle: `${inter.vendedor} — ${lead.nombre} (${lead.proyecto})`,
+                    tiempo: new Date(inter.fecha).toLocaleDateString('es-HN', { day: '2-digit', month: 'short' }) + (inter.hora ? ` ${inter.hora}` : ''),
+                    tipo: type
+                })
+            })
+        }
+    })
+
+    // Sort by timestamp descending
+    activities.sort((a, b) => b.timestamp - a.timestamp)
+    const actividadReciente = activities.slice(0, 5)
+
     return (
         <div className="space-y-6">
 
@@ -93,7 +222,7 @@ export const DashboardHome = () => {
             <div>
                 <h1 className="text-2xl font-bold text-gray-900">Panel Principal</h1>
                 <p className="text-sm text-gray-500 mt-0.5">
-                    Bienvenido de nuevo. Aquí está el resumen de hoy.
+                    Bienvenido de nuevo. Aquí está el resumen en tiempo real de hoy.
                 </p>
             </div>
 
@@ -124,6 +253,9 @@ export const DashboardHome = () => {
                                 {kpi.changeType === 'down' && (
                                     <ArrowDownRight size={14} className="text-red-500 shrink-0" />
                                 )}
+                                {kpi.changeType === 'neutral' && (
+                                    <Minus size={14} className="text-gray-400 shrink-0" />
+                                )}
                                 <span className={`text-xs font-medium ${
                                     kpi.changeType === 'up' ? 'text-emerald-600' :
                                     kpi.changeType === 'down' ? 'text-red-500' : 'text-gray-400'
@@ -149,34 +281,38 @@ export const DashboardHome = () => {
                         </h2>
                     </div>
                     <div className="space-y-3">
-                        {topVendedores.map((v, idx) => (
-                            <div key={v.nombre} className="flex items-center gap-3">
-                                {/* Posición */}
-                                <span className={`text-xs font-bold w-5 text-center ${
-                                    idx === 0 ? 'text-amber-500' :
-                                    idx === 1 ? 'text-gray-400' :
-                                    idx === 2 ? 'text-orange-400' : 'text-gray-300'
-                                }`}>
-                                    #{idx + 1}
-                                </span>
-                                {/* Avatar */}
-                                <div className="w-8 h-8 rounded-full bg-gradient-to-br from-blue-950 to-blue-800 flex items-center justify-center shrink-0">
-                                    <span className="text-[10px] font-bold text-amber-400">{v.avatar}</span>
+                        {topVendedores.length === 0 ? (
+                            <p className="text-xs text-gray-400 text-center py-10">No hay datos registrados</p>
+                        ) : (
+                            topVendedores.map((v, idx) => (
+                                <div key={v.nombre} className="flex items-center gap-3">
+                                    {/* Posición */}
+                                    <span className={`text-xs font-bold w-5 text-center ${
+                                        idx === 0 ? 'text-amber-500' :
+                                        idx === 1 ? 'text-gray-400' :
+                                        idx === 2 ? 'text-orange-400' : 'text-gray-300'
+                                    }`}>
+                                        #{idx + 1}
+                                    </span>
+                                    {/* Avatar */}
+                                    <div className="w-8 h-8 rounded-full bg-gradient-to-br from-blue-950 to-blue-800 flex items-center justify-center shrink-0">
+                                        <span className="text-[10px] font-bold text-amber-400">{v.avatar}</span>
+                                    </div>
+                                    {/* Info */}
+                                    <div className="flex-1 min-w-0">
+                                        <p className="text-sm font-medium text-gray-800 truncate">{v.nombre}</p>
+                                        <p className="text-xs text-gray-400">{v.leads} leads · {v.cierres} cierres</p>
+                                    </div>
+                                    {/* Barra de progreso */}
+                                    <div className="w-16 h-1.5 bg-gray-100 rounded-full overflow-hidden">
+                                        <div
+                                            className="h-full bg-amber-400 rounded-full"
+                                            style={{ width: `${(v.cierres / maxCierres) * 100}%` }}
+                                        />
+                                    </div>
                                 </div>
-                                {/* Info */}
-                                <div className="flex-1 min-w-0">
-                                    <p className="text-sm font-medium text-gray-800 truncate">{v.nombre}</p>
-                                    <p className="text-xs text-gray-400">{v.leads} leads · {v.cierres} cierres</p>
-                                </div>
-                                {/* Barra de progreso */}
-                                <div className="w-16 h-1.5 bg-gray-100 rounded-full overflow-hidden">
-                                    <div
-                                        className="h-full bg-amber-400 rounded-full"
-                                        style={{ width: `${(v.cierres / 7) * 100}%` }}
-                                    />
-                                </div>
-                            </div>
-                        ))}
+                            ))
+                        )}
                     </div>
                 </div>
 
@@ -189,23 +325,27 @@ export const DashboardHome = () => {
                         </h2>
                     </div>
                     <div className="space-y-3">
-                        {actividadReciente.map((item, idx) => (
-                            <div key={idx} className="flex items-start gap-3">
-                                {/* Punto de color */}
-                                <div className="mt-1.5 shrink-0">
-                                    <div className={`w-2 h-2 rounded-full ${tipoColor[item.tipo]}`} />
+                        {actividadReciente.length === 0 ? (
+                            <p className="text-xs text-gray-400 text-center py-10">Sin actividad registrada en la base de datos</p>
+                        ) : (
+                            actividadReciente.map((item, idx) => (
+                                <div key={idx} className="flex items-start gap-3">
+                                    {/* Punto de color */}
+                                    <div className="mt-1.5 shrink-0">
+                                        <div className={`w-2 h-2 rounded-full ${tipoColor[item.tipo]}`} />
+                                    </div>
+                                    {/* Contenido */}
+                                    <div className="flex-1 min-w-0">
+                                        <p className="text-sm font-medium text-gray-800">{item.accion}</p>
+                                        <p className="text-xs text-gray-500 truncate">{item.detalle}</p>
+                                    </div>
+                                    {/* Tiempo */}
+                                    <span className="text-[11px] text-gray-400 shrink-0 whitespace-nowrap">
+                                        {item.tiempo}
+                                    </span>
                                 </div>
-                                {/* Contenido */}
-                                <div className="flex-1 min-w-0">
-                                    <p className="text-sm font-medium text-gray-800">{item.accion}</p>
-                                    <p className="text-xs text-gray-500 truncate">{item.detalle}</p>
-                                </div>
-                                {/* Tiempo */}
-                                <span className="text-[11px] text-gray-400 shrink-0 whitespace-nowrap">
-                                    {item.tiempo}
-                                </span>
-                            </div>
-                        ))}
+                            ))
+                        )}
                     </div>
                 </div>
             </div>

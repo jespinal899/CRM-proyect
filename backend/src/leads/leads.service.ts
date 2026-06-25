@@ -96,6 +96,7 @@ export class LeadsService {
         try {
             const lead = this.leadRepository.create({
                 ...createLeadDto,
+                fecha: createLeadDto.fecha || new Date().toISOString().split('T')[0],
                 interacciones: createLeadDto.interacciones || []
             });
             await this.leadRepository.save(lead);
